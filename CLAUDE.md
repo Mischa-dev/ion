@@ -1,24 +1,30 @@
 # Ion: notes for contributors and coding agents
 
-Read `docs/ARCHITECTURE.md` first; it says which directory each feature owns.
+`docs/ARCHITECTURE.md` has the layers, how to add a feature module, and what is
+planned next. Read it before adding a module or moving code between layers.
 
-## Commands (run inside `nix develop`)
+## Commands
+
+Run the `cargo` and `nixfmt` commands inside `nix develop`. Cargo builds fail outside it:
+cxx-qt needs `QMAKE` pointing at the merged Qt prefix the shell sets up.
 
 - Build and run: `cargo run -p ion-app -- [urls…]`
 - Unit tests: `cargo test --workspace`
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
 - Format: `cargo fmt --all` and `nixfmt flake.nix nix/*.nix`
-- Everything CI runs: `nix flake check -L`
-
-Outside the dev shell the build fails: cxx-qt needs `QMAKE` pointing at the
-merged Qt prefix the shell sets up.
+- The CI check: `nix flake check -L`. CI runs it on Linux and macOS, and a local
+  run covers only your own system.
 
 ## Conventions
 
 - Logic goes in a Qt-free `crates/ion-*` crate with unit tests. `ion-app` only
   adapts it to QML.
-- One QML-facing object per file in `crates/ion-app/src/bridge/`; `build.rs`
-  picks new bridge files, `cpp/*.cpp` shims and `qml/**/*.qml` up automatically.
-- QML colors, sizes and durations come from `Theme` tokens, never literals.
-- Shortcuts use `StandardKey` or `Ctrl+…` (Qt maps Ctrl to Cmd on macOS).
+- One QML-facing object per file in `crates/ion-app/src/bridge/`, plus a
+  `pub mod` line in `bridge/mod.rs`. `build.rs` finds new bridge files, C++ shims
+  and QML files by itself.
+- QML colors come from `Theme` tokens, and so do the sizes and durations a theme
+  should control, so theming can swap them without touching components. One-off
+  layout values can stay inline.
+- Prefer `StandardKey` for shortcuts. In key strings on macOS, Qt reads `Ctrl` as
+  Cmd and `Meta` as Control.
 - C++ only for small shims where a QtWebEngine API is much easier from C++.
