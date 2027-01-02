@@ -17,6 +17,10 @@ Popup {
     property string replacing: ""
     // What the last change did, shown under the list.
     property string notice: ""
+    // Reset all waits for one confirmation.
+    property bool confirmingReset: false
+    // Commands whose keys differ from Ion's defaults, search or not.
+    readonly property int changedCount: bindings.filter(b => b.customized).length
 
     readonly property int rowHeight: Theme.tabHeight + Theme.spacing * 2
     readonly property var shown: {
@@ -31,6 +35,7 @@ Popup {
     function show() {
         search.text = ""
         notice = ""
+        confirmingReset = false
         stopRecording()
         open()
         search.forceActiveFocus()
@@ -89,10 +94,19 @@ Popup {
         refresh()
     }
 
+    // Every command, not just the ones the search shows, and shortcut-only
+    // commands too, goes back to Ion's defaults, even over config.toml.
     function resetAll() {
+        confirmingReset = false
         const error = Keymap.resetAll()
-        notice = error.length > 0 ? error : qsTr("Every shortcut is back to its default.")
         refresh()
+        if (error.length > 0)
+            notice = error
+        else if (changedCount > 0)
+            notice = qsTr("Some shortcuts couldn't be reset; see the warnings below.")
+        else
+            notice = qsTr("Every shortcut is back to Ion's defaults.")
+        search.forceActiveFocus()
     }
 
     parent: Overlay.overlay
@@ -105,7 +119,7 @@ Popup {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     onAboutToShow: refresh()
-    onClosed: stopRecording()
+    onClosed: { stopRecording(); confirmingReset = false }
     // The config also changes from outside (an edited file, home-manager).
     Connections {
         target: Config
@@ -163,8 +177,44 @@ Popup {
             }
             DialogButton {
                 text: qsTr("Reset all")
-                visible: root.bindings.some(b => b.customized)
-                onClicked: root.resetAll()
+                visible: root.changedCount > 0 && !root.confirmingReset
+                onClicked: { root.stopRecording(); root.confirmingReset = true }
+            }
+        }
+
+        // The one confirmation before Reset all.
+        Rectangle {
+            Layout.fillWidth: true
+            visible: root.confirmingReset
+            implicitHeight: confirm.implicitHeight + Theme.spacing * 3
+            radius: Theme.radius
+            color: Theme.surfaceRaised
+
+            RowLayout {
+                id: confirm
+                anchors.fill: parent
+                anchors.margins: Theme.spacing * 1.5
+                spacing: Theme.spacing
+
+                Text {
+                    Layout.fillWidth: true
+                    text: (root.changedCount === 1
+                           ? qsTr("Put 1 changed shortcut back to Ion's defaults?")
+                           : qsTr("Put %1 changed shortcuts back to Ion's defaults?").arg(root.changedCount))
+                          + " " + qsTr("This covers every command, including shortcut-only ones and keys set in config.toml, which isn't edited.")
+                    color: Theme.text
+                    font.pixelSize: Theme.fontSize
+                    wrapMode: Text.Wrap
+                }
+                DialogButton {
+                    text: qsTr("Cancel")
+                    onClicked: { root.confirmingReset = false; search.forceActiveFocus() }
+                }
+                DialogButton {
+                    text: qsTr("Reset all")
+                    primary: true
+                    onClicked: root.resetAll()
+                }
             }
         }
 
