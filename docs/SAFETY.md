@@ -67,7 +67,8 @@ Ion Agent, "When the agent asks") sets how careful it is:
   by name), an embedded card form from a common payment service (Stripe,
   Braintree, Adyen, PayPal buttons, Checkout.com), or an address with a
   checkout word in its host's first label or a path segment (`checkout`,
-  `payment(s)`, `pay`, `billing`, `purchase`, `place-order`, …).
+  `checkouts`, `payment(s)`, `pay`, `billing`, `purchase`, `place-order`,
+  …).
   `safety.paymentPages`: `always` **(default)** asks before every one, above
   trust levels and rules; `trust` lets purchase rules and full trust decide
   (so it asks below full trust); `off` treats these pages like any other.
@@ -81,11 +82,18 @@ Ion Agent, "When the agent asks") sets how careful it is:
   ordinary `interact`.
 - Everything else is an `interact`.
 
-The page script checks again when the click runs: one approved as less than
-it now is (the page gained a card field, or the element changed) is refused
-and the agent reads the page again. Detection is a best guess from the page:
+The page script checks again when the click runs: a click on a different
+page than the one approved (a single-page app can change its address without
+a reload), or one approved as less than it now is (the page gained a card
+field, or the element changed), is refused and the agent reads the page
+again. Detection is a best guess from the page:
 a shop can hide its checkout behind an ordinary-looking address and a
-script-drawn form, so `pressButton` is what catches those.
+script-drawn form, so `pressButton` is what catches those. Known gaps: a
+link can run script too (a "plain link" is trusted by its address), an
+"Always allow" for buttons on a site also covers a one-click "Buy now" button
+there when the page shows no card field, payment detection reads only the
+top document and the providers above, and `paymentPages` is about clicks
+(card fields ask every time anyway, as `enterPersonalData`).
 
 Tiers are ordered read < act < commit < personal < purchase. `connector` sits
 apart (it is not about a site). `forbidden` can never be allowed.

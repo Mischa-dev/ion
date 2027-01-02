@@ -1083,6 +1083,7 @@ impl qobject::Agent {
             detail: format!("Read {count} of your tabs, without changing them"),
             sensitive: false,
             gate: Default::default(),
+            url: String::new(),
         };
         if prompts.is_empty() && reading.allowed.is_empty() {
             let why = format!(
@@ -1178,6 +1179,7 @@ impl qobject::Agent {
             "allowSubmit": plan.gate.submit,
             "allowButton": plan.gate.button,
             "allowPayment": plan.gate.payment,
+            "pageUrl": plan.url,
             "tabs": tabs,
         });
         QString::from(value.to_string().as_str())

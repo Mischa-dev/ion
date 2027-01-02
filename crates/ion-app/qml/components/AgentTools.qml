@@ -172,8 +172,15 @@ QtObject {
 
     // The allow flags say what the click was approved as; one that would
     // be more than that now (the page changed since it was read) is refused.
-    function clickScript(id, allowSubmit, allowButton, allowPayment) {
-        return "(function (id, allowSubmit, allowButton, allowPayment) {" + helpers + `
+    function clickScript(id, allowSubmit, allowButton, allowPayment, pageUrl) {
+        return "(function (id, allowSubmit, allowButton, allowPayment, pageUrl) {" + helpers + `
+            // Only on the page it was approved on (ignoring the query and
+            // fragment): a single-page app can move to its checkout and keep
+            // the old element numbers.
+            let approved = null;
+            try { approved = new URL(pageUrl); } catch (e) { approved = null; }
+            if (!approved || approved.origin !== location.origin || approved.pathname !== location.pathname)
+                return ionResult({ error: 'the page moved; read it again' });
             const el = ionElement(id);
             if (!el) return ionResult({ error: 'element [' + id + '] is gone; read the page again' });
             if (el.disabled) return ionResult({ error: 'element [' + id + '] is disabled' });
@@ -187,7 +194,7 @@ QtObject {
             el.click();
             return ionResult({ box: box });
         })(` + id + ", " + (allowSubmit ? "true" : "false") + ", " + (allowButton ? "true" : "false")
-            + ", " + (allowPayment ? "true" : "false") + ")"
+            + ", " + (allowPayment ? "true" : "false") + ", " + JSON.stringify(String(pageUrl || "")) + ")"
     }
 
     function fillScript(id, text) {
@@ -355,7 +362,8 @@ QtObject {
             break
         }
         case "click":
-            runScript(clickScript(details.element, details.allowSubmit, details.allowButton, details.allowPayment), true)
+            runScript(clickScript(details.element, details.allowSubmit, details.allowButton, details.allowPayment,
+                                 details.pageUrl), true)
             break
         case "fill":
             runScript(fillScript(details.element, details.text), false)

@@ -374,6 +374,10 @@ pub struct Plan {
     /// What an approved click may turn out to be when it runs, for the page
     /// script to check again (the page may have changed since it was read).
     pub gate: ClickGate,
+    /// The address the tab showed when the call was checked. A click only
+    /// runs on that page: a single-page app can move to its checkout without
+    /// a new read.
+    pub url: String,
 }
 
 /// How careful agent clicks are: `safety.unclearButtons` and
@@ -414,8 +418,9 @@ pub struct ClickGate {
 
 /// Words in an address that mean checkout: a path segment such as
 /// `/checkout` or `/billing`, or a host such as `pay.example.com`.
-const CHECKOUT_WORDS: [&str; 9] = [
+const CHECKOUT_WORDS: [&str; 10] = [
     "checkout",
+    "checkouts",
     "check-out",
     "payment",
     "payments",
@@ -623,6 +628,7 @@ pub fn plan(
         detail,
         sensitive,
         gate,
+        url: url.to_owned(),
     })
 }
 
@@ -936,6 +942,7 @@ mod tests {
     fn any_click_on_a_payment_page_is_a_purchase() {
         let on_checkout = click_with("https://shop.example/cart/checkout", 5, Clicks::default());
         assert_eq!(on_checkout.request.action, Action::Purchase);
+        assert_eq!(on_checkout.url, "https://shop.example/cart/checkout");
         assert_eq!(
             on_checkout.detail,
             "Click “Menu” on a page that takes payment"
@@ -974,6 +981,8 @@ mod tests {
         for url in [
             "https://shop.example/checkout",
             "https://shop.example/en/checkout/shipping",
+            // Shopify.
+            "https://shop.example/checkouts/cn/abc123/information",
             "https://checkout.stripe.com/c/pay/cs_live_x",
             "https://pay.example.com/",
             "https://www.example.com/account/billing",
