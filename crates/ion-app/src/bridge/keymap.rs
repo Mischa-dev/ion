@@ -26,7 +26,8 @@ pub mod qobject {
 
         /// Every command as `{ id, title, keywords, keys, defaults,
         /// customized, hidden }`, in command order; `keys` and `defaults` are
-        /// lists of portable key text.
+        /// lists of portable key text, and `customized` says `keys` differ
+        /// from `defaults`.
         #[qinvokable]
         fn bindings(self: &Keymap) -> QVariant;
 
@@ -61,7 +62,9 @@ pub mod qobject {
         #[qinvokable]
         fn reset(self: Pin<&mut Keymap>, id: &QString) -> QString;
 
-        /// Put every command back on its default keys. Returns an error or "".
+        /// Put every command, shortcut-only ones included, back on Ion's
+        /// default keys, even where config.toml remaps it. Returns an error
+        /// or "".
         #[qinvokable]
         #[cxx_name = "resetAll"]
         fn reset_all(self: Pin<&mut Keymap>) -> QString;
@@ -190,11 +193,16 @@ fn save(id: &'static str, keys: &[String]) -> Result<(), String> {
             return Ok(());
         }
     }
-    let value = match keys {
+    store.set(&key, keys_value(keys))
+}
+
+/// Keys as a `[shortcuts]` value: one string, a list, or "" for none.
+fn keys_value(keys: &[String]) -> Value {
+    match keys {
+        [] => Value::String(String::new()),
         [one] => Value::String(one.clone()),
         _ => Value::Array(keys.iter().cloned().map(Value::String).collect()),
-    };
-    store.set(&key, value)
+    }
 }
 
 fn result(outcome: Result<(), String>) -> QString {
@@ -213,7 +221,11 @@ impl qobject::Keymap {
             set("keywords", QVariant::from(&QString::from(command.keywords)));
             set("keys", QVariant::from(&string_list(&binding.keys)));
             set("defaults", QVariant::from(&string_list(&binding.defaults)));
-            set("customized", QVariant::from(&binding.customized));
+            // Differs from Ion's defaults, whichever config layer did it.
+            set(
+                "customized",
+                QVariant::from(&(binding.keys != binding.defaults)),
+            );
             set("hidden", QVariant::from(&command.hidden));
             rows.append(QVariant::from(&row));
         }
@@ -258,14 +270,27 @@ impl qobject::Keymap {
         result(changes.iter().try_for_each(|(id, keys)| save(id, keys)))
     }
 
+    /// Every command, shortcut-only ones included, goes back to Ion's own
+    /// default keys, also where `config.toml` (home-manager) remaps one:
+    /// `[shortcuts]` in the overrides file is replaced in one write by the
+    /// defaults of each command the base file names. `config.toml` itself
+    /// isn't touched, but until all settings are reset those pins keep
+    /// later `config.toml` edits to the same shortcuts from applying.
     fn reset_all(self: Pin<&mut Self>) -> QString {
         let store = ion_config::global();
-        let names: Vec<String> = store.config().shortcuts.keys().cloned().collect();
-        result(
-            names
-                .iter()
-                .try_for_each(|name| store.reset(&format!("shortcuts.{name}"))),
-        )
+        let names: Vec<String> = match store.base_value("shortcuts") {
+            Some(Value::Table(table)) => table.keys().cloned().collect(),
+            _ => Vec::new(),
+        };
+        let entries = current().0.defaults_for(&names);
+        if entries.is_empty() {
+            return result(store.reset("shortcuts"));
+        }
+        let table = entries
+            .into_iter()
+            .map(|(name, keys)| (name, keys_value(&keys)))
+            .collect();
+        result(store.set("shortcuts", Value::Table(table)))
     }
 
     fn warnings(&self) -> QStringList {

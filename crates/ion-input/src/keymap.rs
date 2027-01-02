@@ -217,7 +217,9 @@ impl Keymap {
                     warnings.push(format!("shortcuts.{name}: \"{key}\" isn't a key"));
                     continue;
                 };
-                if let Some((_, owner)) = taken.iter().find(|(k, _)| *k == key) {
+                if let Some((_, owner)) = taken.iter().find(|(k, _)| *k == key)
+                    && *owner != binding.id
+                {
                     warnings.push(format!(
                         "shortcuts.{name}: {key} is already set for {}",
                         config_key(owner)
@@ -265,6 +267,25 @@ impl Keymap {
             .iter()
             .find(|b| b.keys.contains(&key))
             .map(|b| b.id)
+    }
+
+    /// The `[shortcuts]` entries that put every command back on its own
+    /// default keys when layered over a config that sets `names` (config
+    /// keys or command ids): each name that names a command, with that
+    /// command's defaults. Commands the names don't mention already have
+    /// their defaults once nothing else overrides them. Unknown names are
+    /// left out; they change no command.
+    pub fn defaults_for(&self, names: &[String]) -> Vec<(String, Vec<String>)> {
+        names
+            .iter()
+            .filter_map(|name| {
+                let binding = self
+                    .bindings
+                    .iter()
+                    .find(|b| config_key(b.id) == *name || b.id == name)?;
+                Some((name.clone(), binding.defaults.clone()))
+            })
+            .collect()
     }
 
     /// The commands whose keys change when `id` gets exactly `keys`: `id`
@@ -381,6 +402,42 @@ mod tests {
     fn bad_overrides_warn() {
         let (_, warnings) = keymap(&[("nope", &["F2"]), ("reload", &["Ctrl+Nope"])]);
         assert_eq!(warnings.len(), 2);
+    }
+
+    #[test]
+    fn an_id_and_its_config_key_may_both_give_the_same_keys() {
+        let (map, warnings) = keymap(&[("new-tab", &["F3"]), ("newTab", &["F3"])]);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(map.keys("new-tab"), ["F3"]);
+    }
+
+    #[test]
+    fn defaults_for_restores_every_command_over_a_remapping_base() {
+        // A base config (config.toml, home-manager) that remaps, unbinds,
+        // steals keys and names a command both ways.
+        let base: &[(&str, &[&str])] = &[
+            ("palette", &["Ctrl+R"]),
+            ("reload", &[""]),
+            ("agentSidebar", &["Ctrl+T"]),
+            ("agent-sidebar", &["F9"]),
+            ("nope", &["F2"]),
+        ];
+        let (map, _) = keymap(base);
+        let names: Vec<String> = base.iter().map(|(k, _)| k.to_string()).collect();
+        let reset = map.defaults_for(&names);
+        assert_eq!(reset.len(), 4, "unknown names are left out: {reset:?}");
+
+        // The overrides layer replaces each base entry it names.
+        let mut merged: BTreeMap<String, Vec<String>> = base
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.iter().map(|s| s.to_string()).collect()))
+            .collect();
+        merged.extend(reset);
+        let (after, warnings) = Keymap::new(COMMANDS.iter().copied(), &merged);
+        for binding in after.bindings() {
+            assert_eq!(binding.keys, binding.defaults, "{}", binding.id);
+        }
+        assert_eq!(warnings, ["shortcuts.nope: no such command"]);
     }
 
     #[test]
