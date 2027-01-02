@@ -5,6 +5,7 @@
   rustPlatform,
   qt6,
   inter,
+  pipewire,
   src,
   # Google's Widevine DRM module (`widevine-cdm`, unfree), for Netflix,
   # Spotify and other streaming sites; `packages.ion-widevine` passes it.
@@ -79,6 +80,11 @@ rustPlatform.buildRustPackage {
     # relying on what the system has installed. macOS keeps its system font.
     lib.optionals stdenv.hostPlatform.isLinux [
       "--set-default ION_FONT_DIR ${inter}/share/fonts"
+      # Screen sharing: QtWebEngine's WebRTC capturer dlopen()s
+      # libpipewire-0.3.so.0 by name, and nixpkgs' qtwebengine doesn't put
+      # PipeWire on its runpath, so without this the portal never gets asked
+      # and pages see no screens. Pinned to the PipeWire Ion was built with.
+      "--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ pipewire ]}"
     ]
     ++ lib.optionals (widevine != null) [
       "--set-default"

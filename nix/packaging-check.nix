@@ -28,6 +28,7 @@ runCommand "ion-packaging-check"
       ''
     else
       ''
+        python3 ${../packaging/linux/check-runtime-libs.py} ${ion}/bin/ion
         desktop-file-validate ${ion}/share/applications/dev.ion.Ion.desktop
         appstreamcli validate --no-net --explain ${ion}/share/metainfo/dev.ion.Ion.metainfo.xml
         for size in 16x16 32x32 48x48 128x128 256x256 512x512 scalable; do
