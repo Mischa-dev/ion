@@ -163,6 +163,12 @@ impl Safety {
         self.policy.set_profiles(profiles);
     }
 
+    /// Whether purchases (clicks on pages that take payment) ask every
+    /// time, whatever the agent's trust and rules.
+    pub fn set_purchases_always_ask(&mut self, always: bool) {
+        self.policy.set_purchases_always_ask(always);
+    }
+
     pub fn set_audit_retention_days(&mut self, days: u32) {
         if let Some(audit) = &mut self.audit {
             audit.set_retention_days(days);

@@ -87,6 +87,7 @@ pub(crate) fn agent_phrase(action: &Action, site: &str) -> String {
         Action::DevTools => format!("use developer tools on {site}"),
         Action::Download => format!("download a file from {site}"),
         Action::Submit => format!("send or submit something on {site}"),
+        Action::PressButton => format!("press buttons on {site} whose effect Ion can't see"),
         Action::UploadFile => format!("upload one of your files to {site}"),
         Action::EnterPersonalData => format!("enter your personal details on {site}"),
         Action::Purchase => format!("make a purchase on {site}"),

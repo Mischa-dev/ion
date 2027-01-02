@@ -161,6 +161,10 @@ pub struct Element {
     pub submits: bool,
     /// A password, payment or other personal-details field.
     pub sensitive: bool,
+    /// A plain link or a native form field, whose click Ion can see the
+    /// effect of. Anything else (a button, or an element the page made
+    /// clickable) runs the page's own script.
+    pub plain: bool,
 }
 
 impl Element {
@@ -174,6 +178,7 @@ impl Element {
             value: text("value"),
             submits: value["submits"].as_bool().unwrap_or(false),
             sensitive: value["sensitive"].as_bool().unwrap_or(false),
+            plain: value["plain"].as_bool().unwrap_or(false),
         })
     }
 
@@ -366,6 +371,76 @@ pub struct Plan {
     /// The details are personal (a password or card field): kept out of the
     /// activity log.
     pub sensitive: bool,
+    /// What an approved click may turn out to be when it runs, for the page
+    /// script to check again (the page may have changed since it was read).
+    pub gate: ClickGate,
+}
+
+/// How careful agent clicks are: `safety.unclearButtons` and
+/// `safety.paymentPages`, and what the last read of the page found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clicks {
+    /// A button that isn't a plain link or form field is a
+    /// [`Action::PressButton`], which asks once per site below full trust.
+    /// Off, it is an ordinary click.
+    pub ask_unclear: bool,
+    /// A click on a page that takes payment is a [`Action::Purchase`].
+    pub payments_are_purchases: bool,
+    /// The last read found a card field or a payment form on the page.
+    pub payment_fields: bool,
+}
+
+impl Default for Clicks {
+    /// Ion's defaults: unclear buttons ask, payment pages are purchases.
+    fn default() -> Clicks {
+        Clicks {
+            ask_unclear: true,
+            payments_are_purchases: true,
+            payment_fields: false,
+        }
+    }
+}
+
+/// What a click was approved to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ClickGate {
+    /// It may send a form.
+    pub submit: bool,
+    /// It may press a button that isn't a plain link or form field.
+    pub button: bool,
+    /// It may run on a page that takes payment.
+    pub payment: bool,
+}
+
+/// Words in an address that mean checkout: a path segment such as
+/// `/checkout` or `/billing`, or a host such as `pay.example.com`.
+const CHECKOUT_WORDS: [&str; 9] = [
+    "checkout",
+    "check-out",
+    "payment",
+    "payments",
+    "pay",
+    "billing",
+    "purchase",
+    "placeorder",
+    "place-order",
+];
+
+/// Whether `url` looks like a checkout or payment page.
+pub fn checkout_like(url: &str) -> bool {
+    let Ok(url) = url::Url::parse(url) else {
+        return false;
+    };
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    let host_hit = host
+        .split('.')
+        .next()
+        .is_some_and(|first| CHECKOUT_WORDS.contains(&first));
+    let path = url.path().to_ascii_lowercase();
+    let path_hit = path
+        .split(['/', '.', '_'])
+        .any(|segment| CHECKOUT_WORDS.contains(&segment));
+    host_hit || path_hit
 }
 
 impl Plan {
@@ -406,12 +481,14 @@ pub enum PlanError {
 
 /// Check `call` for `agent` on the tab `tab` it works on, now showing
 /// `url`, whose last read found `elements`.
+/// `clicks` says how careful a click is.
 pub fn plan(
     agent: &str,
     call: Use,
     tab: u64,
     url: &str,
     elements: &[Element],
+    clicks: Clicks,
 ) -> Result<Plan, PlanError> {
     let element = match call.element() {
         Some(id) => Some(
@@ -449,20 +526,32 @@ pub fn plan(
             "See the titles and addresses of your open tabs".to_owned(),
             false,
         ),
-        (Use::Click { .. }, Some(e)) => (
-            if e.submits {
-                Action::Submit
+        (Use::Click { .. }, Some(e)) => {
+            let payment_page =
+                clicks.payments_are_purchases && (clicks.payment_fields || checkout_like(url));
+            let (action, detail) = if payment_page {
+                (
+                    Action::Purchase,
+                    format!("Click {} on a page that takes payment", e.name()),
+                )
+            } else if e.submits {
+                (
+                    Action::Submit,
+                    format!("Click {} to send the form", e.name()),
+                )
+            } else if !e.plain && clicks.ask_unclear {
+                (
+                    Action::PressButton,
+                    format!(
+                        "Click {}. Ion can't see what this button does, so it could send, buy or delete something",
+                        e.name()
+                    ),
+                )
             } else {
-                Action::Interact
-            },
-            format!("Clicking {}", e.name()),
-            if e.submits {
-                format!("Click {} to send the form", e.name())
-            } else {
-                format!("Click {}", e.name())
-            },
-            false,
-        ),
+                (Action::Interact, format!("Click {}", e.name()))
+            };
+            (action, format!("Clicking {}", e.name()), detail, false)
+        }
         (Use::Fill { text, .. }, Some(e)) => {
             if e.role == "button" || e.role == "link" {
                 return Err(PlanError::Mistake(format!(
@@ -511,6 +600,15 @@ pub fn plan(
     } else {
         None
     };
+    let gate = ClickGate {
+        submit: matches!(action, Action::Submit | Action::Purchase),
+        button: !clicks.ask_unclear
+            || matches!(
+                action,
+                Action::PressButton | Action::Submit | Action::Purchase
+            ),
+        payment: !clicks.payments_are_purchases || action == Action::Purchase,
+    };
     let request = AgentRequest {
         agent: agent.to_owned(),
         action: action.clone(),
@@ -524,6 +622,7 @@ pub fn plan(
         step,
         detail,
         sensitive,
+        gate,
     })
 }
 
@@ -692,6 +791,16 @@ mod tests {
         }
     }
 
+    fn link(id: u32, label: &str) -> Element {
+        Element {
+            id,
+            role: "link".into(),
+            label: label.into(),
+            plain: true,
+            ..Element::default()
+        }
+    }
+
     fn field(id: u32, label: &str, sensitive: bool) -> Element {
         Element {
             id,
@@ -708,12 +817,20 @@ mod tests {
             field(2, "Card number", true),
             button(3, "Add a note", false),
             button(4, "Request booking", true),
+            link(5, "Menu"),
         ]
     }
 
     fn plan_for(tool: Tool, args: &str) -> Result<Plan, PlanError> {
         let call = Use::parse(tool, args).map_err(PlanError::Mistake)?;
-        plan("ion", call, 7, "https://table.example/book", &elements())
+        plan(
+            "ion",
+            call,
+            7,
+            "https://table.example/book",
+            &elements(),
+            Clicks::default(),
+        )
     }
 
     #[test]
@@ -760,21 +877,120 @@ mod tests {
 
         let call = Use::ReadPage;
         assert_eq!(
-            plan("ion", call, 1, "not a url", &[]),
+            plan("ion", call, 1, "not a url", &[], Clicks::default()),
             Err(PlanError::NoAddress)
         );
     }
 
     #[test]
     fn sending_a_form_is_a_bigger_step_than_clicking() {
-        let click = plan_for(Tool::Click, r#"{"element": 3}"#).unwrap();
+        let click = plan_for(Tool::Click, r#"{"element": 5}"#).unwrap();
         assert_eq!(click.request.action, Action::Interact);
-        assert_eq!(click.step, "Clicking “Add a note”");
-        assert_eq!(click.done_step(None), "Clicked “Add a note”");
+        assert_eq!(click.step, "Clicking “Menu”");
+        assert_eq!(click.done_step(None), "Clicked “Menu”");
+        assert_eq!(
+            click.gate,
+            ClickGate {
+                submit: false,
+                button: false,
+                payment: false
+            }
+        );
 
         let send = plan_for(Tool::Click, r#"{"element": 4}"#).unwrap();
         assert_eq!(send.request.action, Action::Submit);
         assert_eq!(send.detail, "Click “Request booking” to send the form");
+    }
+
+    fn click_with(url: &str, element: u32, clicks: Clicks) -> Plan {
+        let call = Use::Click { element };
+        plan("ion", call, 7, url, &elements(), clicks).unwrap()
+    }
+
+    #[test]
+    fn buttons_ion_cant_see_into_ask_unless_turned_off() {
+        let press = plan_for(Tool::Click, r#"{"element": 3}"#).unwrap();
+        assert_eq!(press.request.action, Action::PressButton);
+        assert!(
+            press
+                .detail
+                .starts_with("Click “Add a note”. Ion can't see")
+        );
+        assert!(press.gate.button && !press.gate.submit);
+
+        let off = Clicks {
+            ask_unclear: false,
+            ..Clicks::default()
+        };
+        let click = click_with("https://table.example/book", 3, off);
+        assert_eq!(click.request.action, Action::Interact);
+        assert_eq!(click.detail, "Click “Add a note”");
+        // Approved as an ordinary click, it may still press the button.
+        assert!(click.gate.button);
+        // Form buttons still send forms, whatever the setting.
+        let send = click_with("https://table.example/book", 4, off);
+        assert_eq!(send.request.action, Action::Submit);
+    }
+
+    #[test]
+    fn any_click_on_a_payment_page_is_a_purchase() {
+        let on_checkout = click_with("https://shop.example/cart/checkout", 5, Clicks::default());
+        assert_eq!(on_checkout.request.action, Action::Purchase);
+        assert_eq!(
+            on_checkout.detail,
+            "Click “Menu” on a page that takes payment"
+        );
+        assert_eq!(
+            on_checkout.gate,
+            ClickGate {
+                submit: true,
+                button: true,
+                payment: true
+            }
+        );
+
+        let with_card_field = Clicks {
+            payment_fields: true,
+            ..Clicks::default()
+        };
+        let card = click_with("https://table.example/book", 4, with_card_field);
+        assert_eq!(card.request.action, Action::Purchase);
+
+        let off = Clicks {
+            payments_are_purchases: false,
+            payment_fields: true,
+            ..Clicks::default()
+        };
+        let plain = click_with("https://shop.example/checkout", 5, off);
+        assert_eq!(plain.request.action, Action::Interact);
+        assert!(plain.gate.payment);
+        // Elsewhere a click can't run on a page that started taking payment.
+        let elsewhere = plan_for(Tool::Click, r#"{"element": 3}"#).unwrap();
+        assert!(!elsewhere.gate.payment);
+    }
+
+    #[test]
+    fn checkout_addresses_are_recognised() {
+        for url in [
+            "https://shop.example/checkout",
+            "https://shop.example/en/checkout/shipping",
+            "https://checkout.stripe.com/c/pay/cs_live_x",
+            "https://pay.example.com/",
+            "https://www.example.com/account/billing",
+            "https://www.example.com/payment.html",
+            "https://www.example.com/gp/buy/place-order/handlers/display.html",
+        ] {
+            assert!(checkout_like(url), "{url}");
+        }
+        for url in [
+            "https://table.example/book",
+            "https://paypal-blog.example/posts",
+            "https://example.com/payday-loans-explained",
+            "https://example.com/?q=checkout",
+            "not a url",
+        ] {
+            assert!(!checkout_like(url), "{url}");
+        }
     }
 
     #[test]
@@ -855,7 +1071,15 @@ mod tests {
     #[test]
     fn ion_pages_are_off_limits() {
         let policy = Policy::new();
-        let read = plan("ion", Use::ReadPage, 1, "chrome://settings", &[]).unwrap();
+        let read = plan(
+            "ion",
+            Use::ReadPage,
+            1,
+            "chrome://settings",
+            &[],
+            Clicks::default(),
+        )
+        .unwrap();
         assert_eq!(policy.decide_agent(&read.request).verdict, Verdict::Deny);
     }
 
@@ -950,7 +1174,8 @@ mod tests {
                 Use::ReadTabs { tabs: vec![1] },
                 1,
                 "https://a.example/",
-                &[]
+                &[],
+                Clicks::default()
             ),
             Err(PlanError::Mistake(_))
         ));
@@ -959,7 +1184,7 @@ mod tests {
     #[test]
     fn several_sites_are_asked_about_at_once() {
         let prompt = |url: &str| {
-            let plan = plan("ion", Use::ReadPage, 2, url, &[]).unwrap();
+            let plan = plan("ion", Use::ReadPage, 2, url, &[], Clicks::default()).unwrap();
             Prompt::for_agent(plan.request, "Ion Agent")
         };
         let (a, b, c) = (
