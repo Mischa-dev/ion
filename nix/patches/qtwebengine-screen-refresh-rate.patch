@@ -1,0 +1,39 @@
+diff --git a/src/core/render_widget_host_view_qt.cpp b/src/core/render_widget_host_view_qt.cpp
+index cd50ba6..44a00b6 100644
+--- a/src/core/render_widget_host_view_qt.cpp
++++ b/src/core/render_widget_host_view_qt.cpp
+@@ -964,6 +964,22 @@ bool RenderWidgetHostViewQt::updateScreenInfo()
+     // This screen information is stored on a per-view basis
+     auto &screen = newScreenInfos.mutable_current();
+     screen.device_scale_factor = window->devicePixelRatio();
++
++    // Nothing reports presentation feedback with a vsync interval to viz, so
++    // its begin-frame source would otherwise stay at the 60 Hz default and
++    // cap pages (scrolling, animations, requestAnimationFrame) at 60 fps on
++    // faster screens. Tell it the screen's real refresh rate instead.
++    if (QScreen *qscreen = window->screen()) {
++        const qreal hz = qscreen->refreshRate();
++        if (hz >= 1.0) {
++            const base::TimeDelta interval = base::Hertz(hz);
++            if (interval != m_vsyncInterval) {
++                m_vsyncInterval = interval;
++                m_uiCompositor->SetDisplayVSyncParameters(base::TimeTicks::Now(), interval);
++            }
++        }
++    }
++
+     if (screen_infos_ == newScreenInfos)
+         return false;
+ 
+diff --git a/src/core/render_widget_host_view_qt.h b/src/core/render_widget_host_view_qt.h
+index e935ae8..97cf7db 100644
+--- a/src/core/render_widget_host_view_qt.h
++++ b/src/core/render_widget_host_view_qt.h
+@@ -223,6 +223,7 @@ private:
+     std::unique_ptr<content::DelegatedFrameHost> m_delegatedFrameHost;
+     std::unique_ptr<ui::Layer> m_rootLayer;
+     std::unique_ptr<ui::Compositor> m_uiCompositor;
++    base::TimeDelta m_vsyncInterval;
+     viz::ParentLocalSurfaceIdAllocator m_dfhLocalSurfaceIdAllocator;
+     viz::ParentLocalSurfaceIdAllocator m_uiCompositorLocalSurfaceIdAllocator;
+ 

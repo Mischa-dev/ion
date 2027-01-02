@@ -4,12 +4,24 @@
   lib,
   stdenv,
   qt6,
+  # Patch QtWebEngine so pages run at the screen's refresh rate instead of a
+  # fixed 60 fps (`packages.ion-high-refresh`). QtWebEngine is then built
+  # from source, which takes hours; the default package uses the cached one.
+  highRefresh ? false,
 }:
 rec {
+  qtwebengine =
+    if highRefresh then
+      qt6.qtwebengine.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ./patches/qtwebengine-screen-refresh-rate.patch ];
+      })
+    else
+      qt6.qtwebengine;
+
   modules = [
     qt6.qtbase
     qt6.qtdeclarative
-    qt6.qtwebengine
+    qtwebengine
     qt6.qtwebchannel
     qt6.qtpositioning
     qt6.qtsvg

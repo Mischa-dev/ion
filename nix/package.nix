@@ -10,9 +10,12 @@
   # Spotify and other streaming sites; `packages.ion-widevine` passes it.
   # Not named `widevine-cdm`, so callPackage doesn't fill it in.
   widevine ? null,
+  # Pages at the screen's refresh rate (75, 120, 144 Hz) instead of 60 fps;
+  # builds a patched QtWebEngine from source. See nix/qt.nix.
+  highRefresh ? false,
 }:
 let
-  qt = callPackage ./qt.nix { };
+  qt = callPackage ./qt.nix { inherit highRefresh; };
   icons = callPackage ./icons.nix { };
   cargoToml = lib.importTOML ../Cargo.toml;
   inherit (cargoToml.workspace.package) version;
@@ -20,7 +23,7 @@ let
   widevinePath = "${widevine}/share/google/chrome/WidevineCdm/_platform_specific/${widevineArch}/libwidevinecdm.so";
 in
 rustPlatform.buildRustPackage {
-  pname = "ion";
+  pname = if highRefresh then "ion-high-refresh" else "ion";
   inherit version;
 
   src = lib.fileset.toSource {
