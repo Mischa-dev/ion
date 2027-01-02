@@ -52,6 +52,53 @@ QtObject {
             return (tag === 'button' && (type === '' || type === 'submit'))
                 || (tag === 'input' && (type === 'submit' || type === 'image'));
         };
+        // A plain link or native form field: Ion can see what clicking it
+        // does. Anything else runs the page's own script, which may send,
+        // buy or delete (safety.unclearButtons).
+        const ionPlain = el => {
+            const tag = el.tagName.toLowerCase();
+            const role = el.getAttribute('role');
+            if (tag === 'a') {
+                const href = (el.getAttribute('href') || '').trim().toLowerCase();
+                if (!href || href.startsWith('#') || href.startsWith('javascript:')) return false;
+                return !role || role === 'link';
+            }
+            if (role && !['checkbox', 'radio', 'textbox', 'searchbox', 'combobox', 'listbox', 'slider'].includes(role))
+                return false;
+            if (tag === 'select' || tag === 'textarea') return true;
+            if (tag === 'input') {
+                const type = (el.getAttribute('type') || 'text').toLowerCase();
+                return !['button', 'submit', 'reset', 'image'].includes(type);
+            }
+            return el.isContentEditable;
+        };
+        // Embedded card forms of the common payment services, by frame
+        // address (host suffix, part of the path).
+        const ionPaymentFrames = [
+            ['js.stripe.com', 'elements-inner'],
+            ['braintreegateway.com', 'hosted-fields'],
+            ['adyen.com', 'securedfields'],
+            ['paypal.com', '/smart/buttons'],
+            ['frames.checkout.com', ''],
+        ];
+        // The page takes payment: a card field, or a payment service's card
+        // form (safety.paymentPages).
+        const ionPaymentPage = () => {
+            for (const el of document.querySelectorAll('input, select')) {
+                const auto = (el.getAttribute('autocomplete') || '').toLowerCase();
+                if (auto.split(' ').some(token => token.startsWith('cc-'))) return true;
+                const name = ((el.name || '') + ' ' + (el.id || '')).toLowerCase();
+                if (/card.?num|ccnum|cvc|cvv|card.?exp|cc.?exp/.test(name)) return true;
+            }
+            for (const frame of document.querySelectorAll('iframe[src]')) {
+                let url = null;
+                try { url = new URL(frame.src, location.href); } catch (e) { continue; }
+                if (ionPaymentFrames.some(([host, path]) =>
+                        (url.hostname === host || url.hostname.endsWith('.' + host)) && url.pathname.includes(path)))
+                    return true;
+            }
+            return false;
+        };
         const ionSensitive = el => {
             const type = (el.getAttribute('type') || '').toLowerCase();
             const auto = (el.getAttribute('autocomplete') || '').toLowerCase();
@@ -114,24 +161,40 @@ QtObject {
             if (el.disabled || !shown(el)) continue;
             kept.push(el);
             elements.push({ id: kept.length, role: ionRole(el), label: (label(el) || '').trim().slice(0, 200),
-                value: (value(el) || '').slice(0, 200), submits: ionSubmits(el), sensitive: ionSensitive(el) });
+                value: (value(el) || '').slice(0, 200), submits: ionSubmits(el), sensitive: ionSensitive(el),
+                plain: ionPlain(el) });
         }
         window.__ionAgentElements = kept;
         const text = document.body ? document.body.innerText : '';
-        return ionResult({ title: document.title, text: text.slice(0, 200000), elements: elements });
+        return ionResult({ title: document.title, text: text.slice(0, 200000), elements: elements,
+            payment: ionPaymentPage() });
     })()`
 
-    function clickScript(id, allowSubmit) {
-        return "(function (id, allowSubmit) {" + helpers + `
+    // The allow flags say what the click was approved as; one that would
+    // be more than that now (the page changed since it was read) is refused.
+    function clickScript(id, allowSubmit, allowButton, allowPayment, pageUrl) {
+        return "(function (id, allowSubmit, allowButton, allowPayment, pageUrl) {" + helpers + `
+            // Only on the page it was approved on (ignoring the query and
+            // fragment): a single-page app can move to its checkout and keep
+            // the old element numbers.
+            let approved = null;
+            try { approved = new URL(pageUrl); } catch (e) { approved = null; }
+            if (!approved || approved.origin !== location.origin || approved.pathname !== location.pathname)
+                return ionResult({ error: 'the page moved; read it again' });
             const el = ionElement(id);
             if (!el) return ionResult({ error: 'element [' + id + '] is gone; read the page again' });
             if (el.disabled) return ionResult({ error: 'element [' + id + '] is disabled' });
             if (ionSubmits(el) && !allowSubmit)
                 return ionResult({ error: 'that would send the form now; read the page again' });
+            if (!allowPayment && ionPaymentPage())
+                return ionResult({ error: 'this page takes payment now; read the page again' });
+            if (!allowButton && !ionPlain(el))
+                return ionResult({ error: "that runs the page's own script now; read the page again" });
             const box = ionBox(el);
             el.click();
             return ionResult({ box: box });
-        })(` + id + ", " + (allowSubmit ? "true" : "false") + ")"
+        })(` + id + ", " + (allowSubmit ? "true" : "false") + ", " + (allowButton ? "true" : "false")
+            + ", " + (allowPayment ? "true" : "false") + ", " + JSON.stringify(String(pageUrl || "")) + ")"
     }
 
     function fillScript(id, text) {
@@ -299,7 +362,8 @@ QtObject {
             break
         }
         case "click":
-            runScript(clickScript(details.element, details.allowSubmit), true)
+            runScript(clickScript(details.element, details.allowSubmit, details.allowButton, details.allowPayment,
+                                 details.pageUrl), true)
             break
         case "fill":
             runScript(fillScript(details.element, details.text), false)

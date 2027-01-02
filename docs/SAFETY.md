@@ -50,11 +50,50 @@ principal; their own clicks are not checked.
 | `devTools` | console, network, DOM, running script | act |
 | `download` | save a file to disk | act |
 | `submit` | send, submit, post, publish, any form submission | commit |
+| `pressButton` | click a button Ion can't see into (see below) | commit |
 | `uploadFile` | hand a local file to a page | personal |
 | `enterPersonalData` | type name, address, phone, email, IDs | personal |
 | `purchase` | anything that spends money | purchase |
 | `useConnector:<name>` | an MCP server or other connector Ion holds | connector |
 | `readCredentials` | saved passwords, payment details, cookies, tokens | forbidden |
+
+**Which click is which.** A page's own script can make any button send, buy
+or delete, and Ion can't see what it will do. So the agent's click planner
+sorts every click by what Ion *can* see, and `[safety]` in config (Settings,
+Ion Agent, "When the agent asks") sets how careful it is:
+
+- On a **page that takes payment**, every click is a `purchase`: a page with
+  a card field (`autocomplete="cc-*"`, or a card number, CVC or expiry field
+  by name), an embedded card form from a common payment service (Stripe,
+  Braintree, Adyen, PayPal buttons, Checkout.com), or an address with a
+  checkout word in its host's first label or a path segment (`checkout`,
+  `checkouts`, `payment(s)`, `pay`, `billing`, `purchase`, `place-order`,
+  …).
+  `safety.paymentPages`: `always` **(default)** asks before every one, above
+  trust levels and rules; `trust` lets purchase rules and full trust decide
+  (so it asks below full trust); `off` treats these pages like any other.
+- A button that sends its form is a `submit`.
+- Any other click on something that is not a **plain link** (an `<a>` with a
+  real address, not `#` or `javascript:`) or a **native form field**
+  (checkbox, radio, text field, dropdown, slider) is a `pressButton`: it runs
+  the page's script. `safety.unclearButtons`: `ask` **(default)** asks once
+  per site below full trust ("Always allow on …" keeps the answer for that
+  site; `trustedSites` allows it on trusted sites); `click` makes it an
+  ordinary `interact`.
+- Everything else is an `interact`.
+
+The page script checks again when the click runs: a click on a different
+page than the one approved (a single-page app can change its address without
+a reload), or one approved as less than it now is (the page gained a card
+field, or the element changed), is refused and the agent reads the page
+again. Detection is a best guess from the page:
+a shop can hide its checkout behind an ordinary-looking address and a
+script-drawn form, so `pressButton` is what catches those. Known gaps: a
+link can run script too (a "plain link" is trusted by its address), an
+"Always allow" for buttons on a site also covers a one-click "Buy now" button
+there when the page shows no card field, payment detection reads only the
+top document and the providers above, and `paymentPages` is about clicks
+(card fields ask every time anyway, as `enterPersonalData`).
 
 Tiers are ordered read < act < commit < personal < purchase. `connector` sits
 apart (it is not about a site). `forbidden` can never be allowed.
@@ -94,17 +133,19 @@ the "why was this blocked?" text in the UI.
    request is denied until the person resumes agents. A tab the person took
    back denies agent actions in that tab until handed back. A paused agent is
    denied everywhere.
-3. **Rules**, most specific first. Specificity is action (exact > tier > any)
+3. **Purchases, when `safety.paymentPages = "always"`** (the default): ask,
+   whatever the rules and trust level say.
+4. **Rules**, most specific first. Specificity is action (exact > tier > any)
    then site (origin > domain > any; deeper domains beat shallower ones). At
    equal specificity deny beats ask beats allow. Config rules and user rules
    share this ordering, so a narrow user "allow" can open a hole in a broad
    config "deny" and vice versa, which matches what people expect from a
    firewall.
-4. **Pages without a host** (`file:`, `data:`, `about:`) ask agents at every
+5. **Pages without a host** (`file:`, `data:`, `about:`) ask agents at every
    trust level; only a rule written in config lets an agent use them without
    asking, since only a "Don't allow" for them is remembered (for the session).
-5. **Trust level** of the agent (below), or for sites the site default.
-6. Otherwise **ask**.
+6. **Trust level** of the agent (below), or for sites the site default.
+7. Otherwise **ask**.
 
 ### Trust levels (per agent)
 
@@ -233,6 +274,8 @@ append-only log, as are site permission answers and any rule change.
 ```toml
 [safety]
 auditRetentionDays = 30
+unclearButtons = "ask"             # ask | click
+paymentPages = "always"            # always | trust | off
 
 [agents.ion]
 trust = "ask"                      # ask | trustedSites | full | custom
@@ -299,4 +342,8 @@ Mischa left these to Ion (2026-10-07); each can be changed later.
   asks.
 - "Don't allow" for an agent lasts the session; site blocks last forever.
 - The activity log keeps 30 days (`safety.auditRetentionDays`).
+- 2027-01-02, from outside review findings ION-03 and ION-04: Mischa asked for
+  the click rule to be customizable, with "ask on any unclear button, always
+  ask near payments" as the default. So `safety.unclearButtons = "ask"` and
+  `safety.paymentPages = "always"`, in Settings under Ion Agent.
 

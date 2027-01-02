@@ -150,6 +150,9 @@ pub enum Action {
     DevTools,
     Download,
     Submit,
+    /// Press a button Ion can't see into: it runs the page's own script,
+    /// which may send, buy or delete. See docs/SAFETY.md.
+    PressButton,
     UploadFile,
     EnterPersonalData,
     Purchase,
@@ -160,7 +163,7 @@ pub enum Action {
     ReadCredentials,
 }
 
-const SIMPLE_ACTIONS: [(Action, &str); 13] = [
+const SIMPLE_ACTIONS: [(Action, &str); 14] = [
     (Action::ReadPage, "readPage"),
     (Action::ListTabs, "listTabs"),
     (Action::Navigate, "navigate"),
@@ -170,6 +173,7 @@ const SIMPLE_ACTIONS: [(Action, &str); 13] = [
     (Action::DevTools, "devTools"),
     (Action::Download, "download"),
     (Action::Submit, "submit"),
+    (Action::PressButton, "pressButton"),
     (Action::UploadFile, "uploadFile"),
     (Action::EnterPersonalData, "enterPersonalData"),
     (Action::Purchase, "purchase"),
@@ -188,7 +192,7 @@ impl Action {
             | Action::Interact
             | Action::DevTools
             | Action::Download => Tier::Act,
-            Action::Submit => Tier::Commit,
+            Action::Submit | Action::PressButton => Tier::Commit,
             Action::UploadFile | Action::EnterPersonalData => Tier::Personal,
             Action::Purchase => Tier::Purchase,
             Action::UseConnector(_) => Tier::Connector,
@@ -322,6 +326,7 @@ mod tests {
         assert_eq!(Action::ReadPage.tier(), Tier::Read);
         assert_eq!(Action::Interact.tier(), Tier::Act);
         assert_eq!(Action::Submit.tier(), Tier::Commit);
+        assert_eq!(Action::PressButton.tier(), Tier::Commit);
         assert_eq!(Action::EnterPersonalData.tier(), Tier::Personal);
         assert_eq!(Action::Purchase.tier(), Tier::Purchase);
         assert_eq!(Action::UseConnector("x".into()).tier(), Tier::Connector);

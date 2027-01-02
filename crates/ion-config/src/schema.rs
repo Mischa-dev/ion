@@ -532,14 +532,48 @@ pub enum RuleEffect {
 pub struct Safety {
     /// Days of agent activity log kept (at least 1).
     pub audit_retention_days: u32,
+    /// What an agent's click on a button Ion can't see into counts as.
+    pub unclear_buttons: UnclearButtons,
+    /// How careful agents are on pages that take payment.
+    pub payment_pages: PaymentPages,
 }
 
 impl Default for Safety {
     fn default() -> Self {
         Self {
             audit_retention_days: 30,
+            unclear_buttons: UnclearButtons::default(),
+            payment_pages: PaymentPages::default(),
         }
     }
+}
+
+/// `safety.unclearButtons`: a button that isn't a plain link or form field
+/// runs the page's own script, which can buy, send or delete without Ion
+/// seeing it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UnclearButtons {
+    /// Ask before pressing one, once per site (below full trust).
+    #[default]
+    Ask,
+    /// Press it like any other click.
+    Click,
+}
+
+/// `safety.paymentPages`: pages with a card field or a checkout, payment or
+/// billing address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PaymentPages {
+    /// Every click there asks, whatever the agent's trust or rules.
+    #[default]
+    Always,
+    /// Clicks there count as purchases: they ask unless the agent has full
+    /// trust or a rule allows purchases.
+    Trust,
+    /// No different from other pages.
+    Off,
 }
 
 /// `[media]`: sound, video and what pages may play on their own.
@@ -1025,6 +1059,7 @@ mod tests {
 
             [safety]
             auditRetentionDays = 7
+            paymentPages = "trust"
             "#,
         )
         .unwrap();
@@ -1040,6 +1075,8 @@ mod tests {
         assert_eq!(ion.rules[0].effect, RuleEffect::Deny);
         assert_eq!(ion.rules[1].site, "*");
         assert_eq!(config.safety.audit_retention_days, 7);
+        assert_eq!(config.safety.payment_pages, PaymentPages::Trust);
+        assert_eq!(config.safety.unclear_buttons, UnclearButtons::Ask);
         assert!(config.check().is_empty());
         let text = toml::to_string(&config).unwrap();
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);

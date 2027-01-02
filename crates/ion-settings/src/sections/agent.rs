@@ -57,6 +57,36 @@ pub fn section(_: &Context) -> Section {
                 ],
             ),
             Group::new(
+                "When the agent asks",
+                vec![
+                    Setting::new(
+                        "safety.unclearButtons",
+                        "Buttons Ion can't see into",
+                        Control::Choice {
+                            options: choices(&[
+                                ("ask", "Ask once per site"),
+                                ("click", "Just click"),
+                            ]),
+                        },
+                    )
+                    .help("A page's own script can make a button send, buy or delete something, and Ion can't tell which. Links and form fields never ask. Agents with full trust don't ask.")
+                    .keywords("safety permission click button script approve confirm ask"),
+                    Setting::new(
+                        "safety.paymentPages",
+                        "On pages that take payment",
+                        Control::Choice {
+                            options: choices(&[
+                                ("always", "Always ask"),
+                                ("trust", "Ask unless fully trusted"),
+                                ("off", "Like any other page"),
+                            ]),
+                        },
+                    )
+                    .help("Pages with a card field or a payment form, or a checkout, payment or billing address. Each click there is treated as a purchase, and an answer to one is never remembered.")
+                    .keywords("safety purchase buy checkout payment card money shop approve confirm"),
+                ],
+            ),
+            Group::new(
                 "History",
                 vec![
                     Setting::new(

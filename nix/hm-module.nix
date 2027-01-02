@@ -288,6 +288,21 @@ in
 
         safety = {
           auditRetentionDays = setting types.ints.positive "Days of agent activity log kept.";
+          unclearButtons =
+            setting
+              (types.enum [
+                "ask"
+                "click"
+              ])
+              "Buttons Ion can't see into (run by the page's own script): `ask` once per site below full trust, or `click` like any other click.";
+          paymentPages =
+            setting
+              (types.enum [
+                "always"
+                "trust"
+                "off"
+              ])
+              "Clicks on pages with a card field or a checkout, payment or billing address: `always` ask, ask unless the agent has full `trust`, or `off`.";
         };
 
         performance = {

@@ -251,6 +251,8 @@ pub enum Reason {
     },
     /// Pages without a host (local files, `data:`) always ask agents.
     LocalPage,
+    /// Pages that take payment always ask (`safety.paymentPages`).
+    PaymentPage,
     /// Nothing decided; sites and unknown cases ask.
     Default,
 }
@@ -292,6 +294,7 @@ impl fmt::Display for Reason {
             }),
             Reason::Trust { level } => write!(f, "The agent's trust level ({})", level.id()),
             Reason::LocalPage => f.write_str("Local pages always ask"),
+            Reason::PaymentPage => f.write_str("Pages that take payment always ask"),
             Reason::Default => f.write_str("Ion asks by default"),
         }
     }
@@ -330,11 +333,18 @@ pub struct Policy {
     stopped: bool,
     paused: BTreeSet<String>,
     taken_over: BTreeSet<u64>,
+    purchases_always_ask: bool,
 }
 
 impl Policy {
     pub fn new() -> Policy {
         Policy::default()
+    }
+
+    /// Whether purchases ask every time, above trust levels and rules
+    /// (`safety.paymentPages = "always"`).
+    pub fn set_purchases_always_ask(&mut self, always: bool) {
+        self.purchases_always_ask = always;
     }
 
     /// Replace the agent profiles (from config). Their rules become config
@@ -508,7 +518,13 @@ impl Policy {
             return Decision::new(Deny, Reason::TakenOver);
         }
 
-        // 3. Rules.
+        // 3. Purchases, when the person wants every one asked about. Before
+        // rules and trust, so neither can allow one silently.
+        if self.purchases_always_ask && request.action == Action::Purchase {
+            return Decision::new(Ask, Reason::PaymentPage);
+        }
+
+        // 4. Rules.
         let covering = self.rules().filter(|r| {
             r.covers_agent(
                 &request.agent,
@@ -521,7 +537,7 @@ impl Policy {
             return Decision::from_rule(rule);
         }
 
-        // 4. Trust level.
+        // 5. Trust level.
         let profile = self.profile(&request.agent);
         let level = profile.map(|p| p.trust).unwrap_or_default();
         let by_trust = |verdict| Decision::new(verdict, Reason::Trust { level });
@@ -868,6 +884,91 @@ mod tests {
         assert_eq!(on(Action::Purchase), Verdict::Ask);
         let off = policy.decide_agent(&req("ion", Action::ReadPage, Some("https://gitlab.com")));
         assert_eq!(off.verdict, Verdict::Ask);
+    }
+
+    #[test]
+    fn purchases_can_ask_every_time_whatever_the_trust_or_rules() {
+        let mut policy = policy_with("ion", profile(TrustLevel::Full));
+        policy.add_user_rule(user_rule(
+            "ion",
+            What::Any,
+            "github.com",
+            Effect::Allow,
+            Lifetime::Forever,
+        ));
+        assert_eq!(
+            policy
+                .decide_agent(&req("ion", Action::Purchase, GH))
+                .verdict,
+            Verdict::Allow
+        );
+        policy.set_purchases_always_ask(true);
+        let d = policy.decide_agent(&req("ion", Action::Purchase, GH));
+        assert_eq!(d, Decision::new(Verdict::Ask, Reason::PaymentPage));
+        // Only purchases: everything else still follows trust and rules.
+        assert_eq!(
+            policy
+                .decide_agent(&req("ion", Action::PressButton, GH))
+                .verdict,
+            Verdict::Allow
+        );
+        // Stopping still wins.
+        policy.set_stopped(true);
+        assert_eq!(
+            policy
+                .decide_agent(&req("ion", Action::Purchase, GH))
+                .verdict,
+            Verdict::Deny
+        );
+    }
+
+    #[test]
+    fn unclear_buttons_ask_below_full_trust_and_are_kept_per_site() {
+        let mut policy = policy_with("ion", profile(TrustLevel::Ask));
+        // Approving the site for reading and acting doesn't cover them.
+        policy.add_user_rule(user_rule(
+            "ion",
+            What::UpTo(Tier::Act),
+            "github.com",
+            Effect::Allow,
+            Lifetime::Forever,
+        ));
+        assert_eq!(
+            policy
+                .decide_agent(&req("ion", Action::Interact, GH))
+                .verdict,
+            Verdict::Allow
+        );
+        assert_eq!(
+            policy
+                .decide_agent(&req("ion", Action::PressButton, GH))
+                .verdict,
+            Verdict::Ask
+        );
+        policy.add_user_rule(user_rule(
+            "ion",
+            What::Action(Action::PressButton),
+            "github.com",
+            Effect::Allow,
+            Lifetime::Forever,
+        ));
+        assert_eq!(
+            policy
+                .decide_agent(&req("ion", Action::PressButton, GH))
+                .verdict,
+            Verdict::Allow
+        );
+        assert_eq!(
+            policy
+                .decide_agent(&req("ion", Action::PressButton, Some("https://gitlab.com")))
+                .verdict,
+            Verdict::Ask
+        );
+        // A button answer isn't an answer for sending forms.
+        assert_eq!(
+            policy.decide_agent(&req("ion", Action::Submit, GH)).verdict,
+            Verdict::Ask
+        );
     }
 
     #[test]

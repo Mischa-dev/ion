@@ -282,7 +282,7 @@ pub mod qobject {
     impl cxx_qt::Threading for Agent {}
 }
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
@@ -294,12 +294,22 @@ use ion_agent::model::Model;
 use ion_agent::provider::{self, Kind};
 use ion_agent::task::Context;
 use ion_agent::tool::{
-    Element, Plan, PlanError, TabInfo, TabPage, Use, batch_prompt, page_result, plan, tab_argument,
-    tab_pages_result, tabs_result,
+    Clicks, Element, Plan, PlanError, TabInfo, TabPage, Use, batch_prompt, page_result, plan,
+    tab_argument, tab_pages_result, tabs_result,
 };
 use ion_agent::{Next, Reply, Status, Task, Tool, ToolCall, ToolOutcome, invoke, keys};
 use ion_safety::{Choice, Prompt, Verdict};
 use serde_json::{Value, json};
+
+/// How careful clicks are, from `[safety]` in config.
+fn clicks(payment_fields: bool) -> Clicks {
+    let safety = ion_config::global().config().safety.clone();
+    Clicks {
+        ask_unclear: safety.unclear_buttons == ion_config::UnclearButtons::Ask,
+        payments_are_purchases: safety.payment_pages != ion_config::PaymentPages::Off,
+        payment_fields,
+    }
+}
 
 /// A tool call waiting for the person's answer: one prompt, or one per
 /// site for read_tabs, asked as one question.
@@ -332,6 +342,8 @@ struct Running {
     paused: Option<String>,
     /// What the last read of each tab's page numbered.
     elements: BTreeMap<u64, Vec<Element>>,
+    /// Tabs whose last read found a card field or payment form.
+    payment_pages: BTreeSet<u64>,
     /// Background tabs the task opened, oldest first, with their titles.
     opened: Vec<(u64, String)>,
     /// The agent has been changing the page.
@@ -358,6 +370,7 @@ impl Running {
             reading: None,
             paused: None,
             elements: BTreeMap::new(),
+            payment_pages: BTreeSet::new(),
             opened: Vec::new(),
             acted: false,
             key,
@@ -926,9 +939,14 @@ impl qobject::Agent {
             .get(&task)
             .and_then(|r| r.elements.get(&tab).cloned())
             .unwrap_or_default();
+        let payment_fields = self
+            .tasks
+            .get(&task)
+            .is_some_and(|r| r.payment_pages.contains(&tab));
+        let clicks = clicks(payment_fields);
         let planned = Use::parse(tool, &c.arguments)
             .map_err(PlanError::Mistake)
-            .and_then(|u| plan(&agent, u, tab, &url, &elements));
+            .and_then(|u| plan(&agent, u, tab, &url, &elements, clicks));
         let planned = match planned {
             Ok(planned) => planned,
             Err(PlanError::Mistake(error)) => {
@@ -1024,7 +1042,7 @@ impl qobject::Agent {
                 reading.skipped.push((tab, why));
                 continue;
             };
-            let request = match plan(&agent, Use::ReadPage, tab, &url, &[]) {
+            let request = match plan(&agent, Use::ReadPage, tab, &url, &[], Clicks::default()) {
                 Ok(planned) => planned.request,
                 Err(PlanError::Mistake(why)) => {
                     reading.skipped.push((tab, why));
@@ -1064,6 +1082,8 @@ impl qobject::Agent {
             step: step.clone(),
             detail: format!("Read {count} of your tabs, without changing them"),
             sensitive: false,
+            gate: Default::default(),
+            url: String::new(),
         };
         if prompts.is_empty() && reading.allowed.is_empty() {
             let why = format!(
@@ -1153,9 +1173,13 @@ impl qobject::Agent {
             // New background tabs go after the task's other tabs, so they
             // sit together in the strip.
             "after": running.opened.last().map_or(running.task.tab, |t| t.0),
-            // A click was approved as a click or as sending the form; the
-            // page script refuses one that would do more than that.
-            "allowSubmit": plan.request.action == ion_safety::Action::Submit,
+            // A click was approved as a click, a button press, sending the
+            // form or a purchase; the page script refuses one that would do
+            // more than that now (the page may have changed).
+            "allowSubmit": plan.gate.submit,
+            "allowButton": plan.gate.button,
+            "allowPayment": plan.gate.payment,
+            "pageUrl": plan.url,
             "tabs": tabs,
         });
         QString::from(value.to_string().as_str())
@@ -1234,7 +1258,7 @@ impl qobject::Agent {
                     if self.tasks.get(&task).is_some_and(|r| r.task.tab != tab) {
                         content = format!("Tab {tab}:\n{content}");
                     }
-                    new_elements = Some(elements);
+                    new_elements = Some((elements, payload["payment"].as_bool().unwrap_or(false)));
                     ToolOutcome::Done {
                         content,
                         step: planned.done_step(host_of(&url).as_deref()),
@@ -1325,7 +1349,7 @@ impl qobject::Agent {
                 },
                 Use::GoTo { url } => {
                     // A new page: the old numbers mean nothing there.
-                    new_elements = Some(Vec::new());
+                    new_elements = Some((Vec::new(), false));
                     let landed = text("url");
                     logged_url = Some(url.clone());
                     ToolOutcome::Done {
@@ -1381,8 +1405,13 @@ impl qobject::Agent {
             }),
         }
         if let Some(running) = self.as_mut().rust_mut().tasks.get_mut(&task) {
-            if let Some(elements) = new_elements {
+            if let Some((elements, payment)) = new_elements {
                 running.elements.insert(tab, elements);
+                if payment {
+                    running.payment_pages.insert(tab);
+                } else {
+                    running.payment_pages.remove(&tab);
+                }
             }
             if let Some(opened) = opened_tab {
                 running.opened.push(opened);

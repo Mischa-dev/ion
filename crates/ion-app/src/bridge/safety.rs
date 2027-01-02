@@ -187,6 +187,8 @@ fn apply_config(config: &ion_config::Config) {
     let mut safety = ion_safety::global();
     safety.set_profiles(profiles);
     safety.set_audit_retention_days(config.safety.audit_retention_days);
+    safety
+        .set_purchases_always_ask(config.safety.payment_pages == ion_config::PaymentPages::Always);
 }
 
 fn site_request(permission_type: i32, origin: &QUrl, tab: i32) -> Option<SiteRequest> {
