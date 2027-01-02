@@ -137,6 +137,12 @@ The cloud CI has no GPU, compositor or Mac. On a real machine, run
 1. The [platform.md GPU checklist](platform.md#hardware-video-and-gpu-linux):
    `chrome://gpu` shows hardware compositing, rasterization and video decode.
 2. Scrolling: `bench/bench.py --only scroll` should hold the display's refresh
-   rate (60, 120 or 144 fps) with under 2% long frames.
+   rate (60, 120 or 144 fps) with under 2% long frames. Stock QtWebEngine
+   holds pages at 60 fps on any screen: nothing tells Chromium's compositor
+   the screen's refresh rate, so it keeps its 60 Hz default. Measured on a
+   75 Hz laptop (NixOS, Wayland) in January 2027. `packages.ion-high-refresh`
+   (Linux) builds QtWebEngine with
+   `nix/patches/qtwebengine-screen-refresh-rate.patch`, which passes
+   `QScreen::refreshRate()` to it; building it takes hours.
 3. Fractional scaling (Wayland, 125% or 150%): text and the page are sharp,
    not blurred, and the page fills the window without a gap.

@@ -38,6 +38,13 @@
               src = self;
               widevine = unfree.widevine-cdm;
             };
+          # Pages at the screen's refresh rate instead of a fixed 60 fps, with a
+          # patched QtWebEngine built from source (hours, no binary cache). Not
+          # built by `nix flake check`.
+          ion-high-refresh = pkgs.callPackage ./nix/package.nix {
+            src = self;
+            highRefresh = true;
+          };
         }
       );
 
