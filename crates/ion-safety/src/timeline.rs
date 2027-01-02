@@ -68,6 +68,7 @@ pub fn describe(entry: &Entry, name: &dyn Fn(&str) -> String) -> Option<Line> {
                     Some(
                         Action::Interact
                             | Action::Submit
+                            | Action::PressButton
                             | Action::EnterPersonalData
                             | Action::Purchase
                     )
@@ -241,6 +242,17 @@ mod tests {
         let line = describe(&e, &name).unwrap();
         assert_eq!(line.text, "Ion Agent couldn't work on github.com");
         assert_eq!(line.mark, Mark::Failed);
+    }
+
+    #[test]
+    fn button_presses_name_the_site() {
+        let mut e = agent_entry(Kind::Action, Action::PressButton);
+        e.ok = Some(true);
+        e.detail = Some("Click “Clear list”".into());
+        assert_eq!(
+            describe(&e, &name).unwrap().text,
+            "Ion Agent: click “Clear list” on github.com"
+        );
     }
 
     #[test]
