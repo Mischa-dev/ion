@@ -18,11 +18,13 @@ DLOPENED = {
     "libpipewire-0.3.so.0": "screen sharing on Wayland (WebRTCPipeWireCapturer)",
 }
 
-wrapper = Path(sys.argv[1]).read_text(errors="replace")
-dirs = []
-for match in re.finditer(r"LD_LIBRARY_PATH=([^$\n]*)", wrapper):
-    value = match.group(1).strip("'\"")
-    dirs += [d for d in value.split(":") if d]
+# makeBinaryWrapper's wrapper is a small ELF file that carries its
+# makeWrapper arguments as text (`--prefix 'LD_LIBRARY_PATH' ':' '/nix/…'`);
+# a shell wrapper exports `LD_LIBRARY_PATH=…`. Read both.
+wrapper = Path(sys.argv[1]).read_bytes().decode("latin-1")
+values = re.findall(r"--prefix '?LD_LIBRARY_PATH'? '?:'? '?([^'\s]+)", wrapper)
+values += re.findall(r"LD_LIBRARY_PATH='?([^'$\s]+)", wrapper)
+dirs = [d for value in values for d in value.split(":") if d]
 
 failed = False
 for soname, feature in DLOPENED.items():
