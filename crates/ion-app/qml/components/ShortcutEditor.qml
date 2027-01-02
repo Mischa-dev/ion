@@ -201,7 +201,7 @@ Popup {
                     text: (root.changedCount === 1
                            ? qsTr("Put 1 changed shortcut back to Ion's defaults?")
                            : qsTr("Put %1 changed shortcuts back to Ion's defaults?").arg(root.changedCount))
-                          + " " + qsTr("This covers every command, including shortcut-only ones and keys set in config.toml, which isn't edited.")
+                          + " " + qsTr("This covers every command, including shortcut-only ones and keys set in config.toml, which isn't edited. Until you reset all settings, shortcuts set in config.toml stay overridden.")
                     color: Theme.text
                     font.pixelSize: Theme.fontSize
                     wrapMode: Text.Wrap

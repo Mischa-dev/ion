@@ -274,7 +274,8 @@ impl qobject::Keymap {
     /// default keys, also where `config.toml` (home-manager) remaps one:
     /// `[shortcuts]` in the overrides file is replaced in one write by the
     /// defaults of each command the base file names. `config.toml` itself
-    /// isn't touched.
+    /// isn't touched, but until all settings are reset those pins keep
+    /// later `config.toml` edits to the same shortcuts from applying.
     fn reset_all(self: Pin<&mut Self>) -> QString {
         let store = ion_config::global();
         let names: Vec<String> = match store.base_value("shortcuts") {
